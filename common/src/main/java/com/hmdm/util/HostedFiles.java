@@ -79,6 +79,35 @@ public class HostedFiles {
         return null;
     }
 
+    /**
+     * The path below {@code files/} that a {@code <base.url>/files/...} URL names, decoded exactly as the download
+     * servlet decodes a request ({@code URLDecoder}, UTF-8), or null when the URL is not one of ours. The file need not
+     * exist. Used to sign the download URLs handed to devices ({@link HostedFileTokens}).
+     */
+    public String relativePath(String url) {
+        if (url == null) {
+            return null;
+        }
+        String u = url.trim();
+        for (String prefix : localPrefixes) {
+            if (!u.startsWith(prefix)) {
+                continue;
+            }
+            String rest = u.substring(prefix.length());
+            int cut = indexOfAny(rest, '?', '#');
+            if (cut >= 0) {
+                rest = rest.substring(0, cut);
+            }
+            try {
+                String decoded = java.net.URLDecoder.decode(rest, "UTF8");
+                return decoded.isEmpty() ? null : decoded;
+            } catch (Exception e) {
+                return null;
+            }
+        }
+        return null;
+    }
+
     private File contained(String path) {
         return containedFile(filesDirectory, path);
     }

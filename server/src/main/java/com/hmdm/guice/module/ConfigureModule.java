@@ -114,15 +114,36 @@ public class ConfigureModule extends AbstractModule {
     static boolean secureEnrollment(ServletContext context) {
         String value = context.getInitParameter("secure.enrollment");
         boolean on = value != null && (value.equals("1") || value.equalsIgnoreCase("true"));
-        if (on && !LegacyDeviceApiFilter.isEnabled(context)) {
-            LoggerFactory.getLogger(ConfigureModule.class).warn("secure.enrollment is on: /files/* downloads need the "
-                    + "Headwind launcher's request signature, which the MDMesh agent does not send, so agent APK and "
-                    + "app downloads will fail. Set it to 0 unless you need launcher-signed downloads.");
+        if (on && !LegacyDeviceApiFilter.isEnabled(context) && !filesProtected(context)) {
+            LoggerFactory.getLogger(ConfigureModule.class).warn("secure.enrollment is on and files.protected is off: "
+                    + "/files/* downloads need the Headwind launcher's request signature, which the MDMesh agent does "
+                    + "not send, so agent app downloads will fail. Set files.protected=1 (agent URLs are then signed).");
+        }
+        return on;
+    }
+
+    /**
+     * {@code files.protected}: {@code /files/*} refuses anonymous downloads (see DownloadFilesServlet#allowed). On when
+     * set to 1/true, off when set to 0/false. Unset, it is on, except while the legacy Headwind device API is on:
+     * Headwind launchers without secure enrollment download unsigned, so such an install keeps the old behaviour until
+     * the parameter is set explicitly.
+     */
+    static boolean filesProtected(ServletContext context) {
+        String value = context.getInitParameter("files.protected");
+        if (value != null && !value.trim().isEmpty() && !value.trim().startsWith("${")) {
+            String v = value.trim();
+            return v.equals("1") || v.equalsIgnoreCase("true");
+        }
+        boolean on = !LegacyDeviceApiFilter.isEnabled(context);
+        if (!on) {
+            LoggerFactory.getLogger(ConfigureModule.class).warn("files.protected is not set and the legacy device API "
+                    + "is on: /files/* serves anonymous downloads. Set files.protected=1 once launchers sign requests.");
         }
         return on;
     }
 
     protected void configure() {
+        this.bindConstant().annotatedWith(Names.named("files.protected")).to(filesProtected(this.context));
         this.bindConstant().annotatedWith(Names.named(filesDirectoryParameter)).to(this.context.getInitParameter(filesDirectoryParameter));
         this.bindConstant().annotatedWith(Names.named(baseUrlParameter)).to(this.context.getInitParameter(baseUrlParameter));
         this.bindConstant().annotatedWith(Names.named(pluginFilesDirectoryParameter)).to(this.context.getInitParameter(pluginFilesDirectoryParameter));

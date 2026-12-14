@@ -130,8 +130,13 @@ public class PasswordResetResource {
             if (user == null) {
                 return Response.ERROR("error.user.not.found");
             }
+            if (newData.getNewPassword() == null || newData.getNewPassword().isEmpty()) {
+                return Response.ERROR("error.password.empty");
+            }
 
             user.setNewPassword(PasswordUtil.getHashFromMd5(newData.getNewPassword()));
+            // A new auth token signs out every existing session and JWT (AuthFilter and JWTFilter compare it).
+            user.setAuthToken(PasswordUtil.generateToken());
             user.setPasswordReset(false);
             user.setPasswordResetToken(null);
             unsecureDAO.setUserNewPasswordUnsecure(user);

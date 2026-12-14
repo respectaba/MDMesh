@@ -113,7 +113,9 @@ The release job runs in the `release` environment, so the repo settings decide w
 
 ## How a deployment trusts a release
 The updater fetches the GitHub Release, verifies `manifest.json` against the baked
-`release/minisign.pub`, then checks each artifact's SHA-256 against the manifest. A release published
+`release/minisign.pub`, then checks each artifact's SHA-256 against the manifest. The manifest also signs the
+registry digests of the server and web images (`serverImageDigest`, `webImageDigest`); after pulling, the updater
+refuses an image whose digest differs, so re-pointing a tag in the registry cannot change what runs. A release published
 without the private minisign key fails verification and is refused — so a hijacked repo/account alone
 can't push code to the fleet.
 

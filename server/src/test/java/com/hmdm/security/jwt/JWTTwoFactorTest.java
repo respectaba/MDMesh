@@ -137,7 +137,7 @@ public class JWTTwoFactorTest {
         UserCredentials credentials = new UserCredentials();
         credentials.setLogin(login);
         credentials.setPassword(passwordMd5);
-        return resource.login(credentials);
+        return resource.login(credentials, null);
     }
 
     private static final class FilterResult {

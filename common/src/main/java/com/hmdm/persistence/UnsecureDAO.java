@@ -153,6 +153,24 @@ public class UnsecureDAO {
         userMapper.setNewPassword(user);
     }
 
+    /**
+     * After a successful login with {@code passwordMd5}: when the user's stored hash is in an older format, store it in
+     * the current one (a per-user salted PBKDF2 hash). Never fails the login: a failed write is retried next time.
+     */
+    public void upgradePasswordHashIfNeeded(User user, String passwordMd5) {
+        if (user == null || user.getId() == null || !PasswordUtil.needsRehash(user.getPassword())) {
+            return;
+        }
+        try {
+            String newHash = PasswordUtil.getHashFromMd5(passwordMd5);
+            if (userMapper.upgradePasswordHash(user.getId(), user.getPassword(), newHash) > 0) {
+                user.setPassword(newHash);
+            }
+        } catch (RuntimeException e) {
+            logger.warn("Could not upgrade the password hash of user {}: {}", user.getId(), e.toString());
+        }
+    }
+
     public void setUserLoginFailTime(User user, long ts) {
         user.setLastLoginFail(ts);
         userMapper.setLoginFailTime(user);

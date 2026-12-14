@@ -2991,4 +2991,12 @@
         <rollback/>
     </changeSet>
 
+    <changeSet id="26.12.14-users-password-width" author="lunacy" context="common">
+        <comment>Column,widened: users#password to varchar(255). Passwords are now stored as a per-user salted PBKDF2 hash
+            ($pbkdf2-sha256$iterations$salt$hash, about 90 characters); legacy 40-character SHA-1 values keep working
+            and are rewritten on the user's next login. No rollback to varchar(40): upgraded hashes would not fit.</comment>
+        <sql>ALTER TABLE users ALTER COLUMN password TYPE varchar(255);</sql>
+        <rollback/>
+    </changeSet>
+
 </databaseChangeLog>

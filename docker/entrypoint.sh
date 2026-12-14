@@ -20,6 +20,7 @@ rm -f /opt/mdmesh/initialized.txt
 : "${DB_PASSWORD:?DB_PASSWORD is required}"
 : "${SECURE_ENROLLMENT:=0}"
 : "${LEGACY_DEVICE_API:=0}"
+: "${FILES_PROTECTED:=}"   # empty = the server decides: on, unless LEGACY_DEVICE_API=1
 : "${SMTP_HOST:=}"
 : "${SMTP_PORT:=25}"
 : "${SMTP_FROM:=mdm@localhost}"
@@ -95,6 +96,8 @@ trap 'rm -f "$_root_xml_tmp"' EXIT
 cat > "$_root_xml_tmp" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <Context>
+    <!-- Session cookie: SameSite=Lax (Secure is added by RemoteIpValve when Caddy reports HTTPS). -->
+    <CookieProcessor className="org.apache.tomcat.util.http.Rfc6265CookieProcessor" sameSiteCookies="lax"/>
     <Parameter name="JDBC.driver"   value="org.postgresql.Driver"/>
     <Parameter name="JDBC.url"      value="jdbc:postgresql://${DB_HOST}:${DB_PORT}/${DB_NAME}"/>
     <Parameter name="JDBC.username" value="${DB_USER}"/>
@@ -108,6 +111,9 @@ cat > "$_root_xml_tmp" <<EOF
     <Parameter name="secure.enrollment" value="${SECURE_ENROLLMENT}"/>
     <!-- Headwind launcher device routes: off unless 1. The MDMesh agent never uses them. -->
     <Parameter name="legacy.device.api" value="$(xml_attr "${LEGACY_DEVICE_API}")"/>
+    <!-- 1: /files/* refuses anonymous downloads (agent URLs are signed; agent.apk and main apps stay public). 0: public.
+         Empty: on, unless legacy.device.api is on (Headwind launchers without secure enrollment download unsigned). -->
+    <Parameter name="files.protected"   value="$(xml_attr "${FILES_PROTECTED}")"/>
     <Parameter name="hash.secret"       value="${HASH_SECRET}"/>
     <Parameter name="jwt.secretkey"     value="${JWT_SECRET}"/>
 

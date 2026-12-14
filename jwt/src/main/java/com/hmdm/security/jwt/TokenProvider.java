@@ -171,4 +171,16 @@ public class TokenProvider {
         }
         return false;
     }
+
+    /**
+     * <p>The user a valid token names (with the auth token it was issued for), or null when the token is not valid.
+     * The caller must still compare that auth token with the account's current one, as {@link JWTFilter} does.</p>
+     */
+    public User userForValidToken(String jwt) {
+        try {
+            return jwt != null && validateToken(jwt) ? getAuthentication(jwt) : null;
+        } catch (IOException | RuntimeException e) {
+            return null;
+        }
+    }
 }

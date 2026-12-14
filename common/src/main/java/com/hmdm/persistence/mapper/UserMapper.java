@@ -80,6 +80,10 @@ public interface UserMapper {
             "authToken=#{authToken}, passwordResetToken=#{passwordResetToken} WHERE id=#{id}"})
     void setNewPassword(User user);
 
+    /** Rewrites a stored password hash in a newer format, only if it is still the one that was verified. */
+    @Update({"UPDATE users SET password=#{newHash} WHERE id=#{id} AND password=#{oldHash}"})
+    int upgradePasswordHash(@Param("id") int id, @Param("oldHash") String oldHash, @Param("newHash") String newHash);
+
     @Update({"UPDATE users SET lastLoginFail=#{lastLoginFail} WHERE id=#{id}"})
     void setLoginFailTime(User user);
 

@@ -140,6 +140,31 @@ available).
 
 ## Version notes
 
+### Next release (security fixes, 2026-12-14)
+
+No action is needed for most installs; check the points below.
+
+- **Hosted files are no longer public.** `/files/*` now refuses anonymous downloads (`FILES_PROTECTED` unset or 1,
+  also for upgraded installs, unless `LEGACY_DEVICE_API=1`). The server signs the APK URLs it sends to agents (a `mdmesh_sig` query parameter valid
+  7 days), the console downloads with its session, and API clients with their JWT. `/files/agent.apk` (QR
+  provisioning) and configurations' main apps stay public. No agent update is needed. An `app.install` delivered just
+  before the upgrade and not yet downloaded fails with HTTP 403; send it again. Anyone who shared a `/files/...` link outside the console loses access; set
+  `FILES_PROTECTED=0` in `.env` (native: `files.protected` in ROOT.xml) to restore public downloads. With
+  `LEGACY_DEVICE_API=1` and no explicit setting, downloads stay public, because Headwind launchers without secure
+  enrollment do not sign. `SECURE_ENROLLMENT` is unchanged and still only concerns the Headwind launcher.
+- **Passwords** are stored as per-user salted PBKDF2-SHA256 hashes. Existing accounts keep working and move to the
+  new format at their next login (`users.password` is widened to 255 characters by a migration). After that, a
+  downgrade to an older server cannot verify the moved accounts; restore the pre-update backup instead.
+- **Login throttling:** after 5 wrong passwords an account is locked for 30 seconds, doubling up to 15 minutes; 30
+  failures from one public address in 10 minutes block that address for the rest of the window. Both answer HTTP 429.
+  A restart clears them. Private addresses (tunnel mode's cloudflared, a LAN proxy) are not counted per address.
+- **Sessions:** a password reset signs out every session and JWT of that user. Login issues a new session id. The
+  session cookie is `SameSite=Lax`, and `Secure` when Caddy reports HTTPS.
+- **Impersonation** endpoints (`/rest/private/users/impersonate/{id}`, `/rest/private/customers/impersonate/{id}`) are
+  POST now; a script using GET gets 405.
+- **Updates** check image digests: releases from now on sign the server and web image digests, and the updater
+  refuses a pulled image whose digest differs. Older releases (no digests) update as before.
+
 ### v0.3.4
 
 Update the server, then roll out agent 0.3.4 from **Settings → Agent rollout**. Then check location reporting and

@@ -1,7 +1,7 @@
 const t = require('node:test');
 const a = require('node:assert');
 const { semverGt, pickRelease, shapeStatus, imageTags, nextPhase, isTerminal, apkAsset, sha256Matches, recoveryPage, isPublishTemp,
-  assetRequest, fetchAsset, envValue, applyLine, applyRefusal } = require('./lib');
+  assetRequest, fetchAsset, envValue, applyLine, applyRefusal, imageDigests } = require('./lib');
 
 t.test('semverGt', () => {
   a.equal(semverGt('1.2.4', '1.2.3'), true);
@@ -487,7 +487,7 @@ globalThis.fetch = (u, o) => {
 async function fakeGitHub(dir, opts) {
   const fs = require('fs'), path = require('path'), http = require('http'), crypto = require('crypto');
   const kd = fs.mkdtempSync(path.join(dir, 'gh-'));
-  const manifest = { version: opts.version, channel: 'stable', components: {} };
+  const manifest = { version: opts.version, channel: 'stable', components: { ...(opts.components || {}) } };
   if (opts.apk) manifest.components.apk = { file: 'mdmesh-agent.apk', versionCode: 999, sha256: crypto.createHash('sha256').update(opts.apk).digest('hex') };
   fs.writeFileSync(path.join(kd, 'manifest.json'), JSON.stringify(manifest));
   cp.execFileSync('minisign', ['-G', '-W', '-p', path.join(kd, 'k.pub'), '-s', path.join(kd, 'k.key')], { stdio: 'ignore' });
@@ -621,6 +621,8 @@ function makeStubs(dir) {
 echo "$*" >> "$STUB_LOG"
 if [ -n "\${STUB_FAIL_RE:-}" ] && echo "$*" | grep -Eq "$STUB_FAIL_RE"; then echo "stub: forced failure: $*" >&2; exit 1; fi
 case "$*" in
+  "compose config --images "*) echo "ghcr.io/o/\${*##* }:stub";;
+  "image inspect "*) echo "ghcr.io/o/img@\${STUB_IMAGE_DIGEST:-sha256:$(printf '0%.0s' $(seq 64))}";;
   *" pg_dump "*) echo "-- stub dump"; echo "SELECT 1;";;
   *" psql "*"--single-transaction"*)
     cat > "$STUB_LOG.stdin"
@@ -1235,3 +1237,77 @@ t.test('after a failed apply whose restore also failed, the skip is KEPT while t
   const s2 = await waitFor(async () => { const x = await status(); return x.checkedAt && x; }, 'the startup poll after restart');
   a.equal(s2.autoSkipped, null, 'after a restart with 0.0.2 running and no live failure, the skip is cleared');
 });
+
+// --- Image digests: the signed manifest pins serverImageDigest / webImageDigest; apply.sh refuses a pulled image whose
+// digest differs (a re-pointed tag), before any container changes. Manifests without digests keep tag-only behaviour. ---
+const D_OK = 'sha256:' + 'a'.repeat(64);
+const D_ZERO = 'sha256:' + '0'.repeat(64);
+t.test('imageDigests / applyRefusal: digests are optional, but a malformed one refuses the update', () => {
+  a.deepEqual(imageDigests({ version: '1.0.0', components: {} }), { server: null, web: null });
+  a.deepEqual(imageDigests({ components: { serverImageDigest: D_OK, webImageDigest: D_ZERO } }), { server: D_OK, web: D_ZERO });
+  a.match(imageDigests({ components: { serverImageDigest: 'sha256:xyz' } }).error, /serverImageDigest/);
+  a.match(applyRefusal({ manifest: { version: '0.0.3', components: { webImageDigest: 'latest' } }, current: '0.0.2' }), /webImageDigest/);
+  a.equal(applyRefusal({ manifest: { version: '0.0.3', components: { webImageDigest: D_OK } }, current: '0.0.2' }), null);
+});
+
+t.test('apply.sh: pulled images matching the manifest digests are applied', () => {
+  const fs = require('fs');
+  const d = makeDeploy('SERVER_VERSION=0.0.1\nWEB_VERSION=0.0.1\nCURRENT_VERSION=0.0.1\n');
+  try {
+    const r = runScript('apply.sh', ['0.0.2'], { ...d.env, EXPECT_SERVER_DIGEST: D_ZERO, EXPECT_WEB_DIGEST: D_ZERO });
+    a.equal(r.code, 0, r.all);
+    const calls = d.calls();
+    a.ok(calls.includes('compose config --images server'), calls.join('\n'));
+    a.ok(calls.includes('compose config --images caddy'), calls.join('\n'));
+    a.ok(idx(calls, /^compose up /) > idx(calls, /^image inspect /), calls.join('\n'));
+  } finally { fs.rmSync(d.dir, { recursive: true, force: true }); }
+});
+
+t.test('apply.sh: a pulled image with another digest is refused before any container changes', () => {
+  const fs = require('fs');
+  const d = makeDeploy('SERVER_VERSION=0.0.1\nWEB_VERSION=0.0.1\nCURRENT_VERSION=0.0.1\n');
+  try {
+    const r = runScript('apply.sh', ['0.0.2'], { ...d.env, EXPECT_SERVER_DIGEST: D_OK, EXPECT_WEB_DIGEST: D_OK });
+    a.equal(r.code, 1, r.all);
+    a.match(r.out, /PHASE rolled_back/);
+    a.match(r.err, /^ERR the pulled server image .* does not have the digest/m);
+    const calls = d.calls();
+    a.equal(idx(calls, /^compose up /), -1, calls.join('\n'));
+    a.equal(idx(calls, /^compose stop /), -1, calls.join('\n'));
+    a.match(d.envFile(), /^SERVER_VERSION=0\.0\.1$/m);
+  } finally { fs.rmSync(d.dir, { recursive: true, force: true }); }
+});
+
+t.test('apply.sh: without manifest digests (an older release) nothing is inspected', () => {
+  const fs = require('fs');
+  const d = makeDeploy('SERVER_VERSION=0.0.1\nWEB_VERSION=0.0.1\nCURRENT_VERSION=0.0.1\n');
+  try {
+    const r = runScript('apply.sh', ['0.0.2'], d.env);
+    a.equal(r.code, 0, r.all);
+    a.equal(idx(d.calls(), /^image inspect /), -1);
+  } finally { fs.rmSync(d.dir, { recursive: true, force: true }); }
+});
+
+t.test('the supervisor hands the signed manifest\'s digests to apply.sh: a re-pointed tag is refused end to end',
+  { skip: !HAS_MINISIGN && 'minisign not installed', timeout: 40000 }, async (tt) => {
+    const fs = require('fs');
+    const d = makeDeploy('SERVER_VERSION=0.0.1\nWEB_VERSION=0.0.1\nCURRENT_VERSION=0.0.1\n');
+    let gh = null, sup = null, authz = null;
+    tt.after(async () => {
+      await stopChild(sup && sup.child); if (gh) await gh.close(); if (authz) await authz.close();
+      fs.rmSync(d.dir, { recursive: true, force: true });
+    });
+    // The stub registry hands back D_ZERO; the signed release pinned D_OK.
+    gh = await fakeGitHub(d.dir, { version: '0.0.2', components: { serverImageDigest: D_OK, webImageDigest: D_OK } });
+    authz = await fakeAuthz();
+    const env = { ...d.env, ...gh.env, APPLY_SUPPORTED: '1', AUTO_UPDATE: '0', SERVER_BASE: authz.base };
+    sup = await spawnSupervisor(d.dir, env, /supervisor on/, ['--require', gh.preload]);
+    const status = async () => (await fetch(`http://127.0.0.1:${sup.port}/update/status`)).json();
+    await waitFor(async () => (await status()).verified, 'the startup poll');
+    const r = await fetch(`http://127.0.0.1:${sup.port}/update/apply`, { method: 'POST', headers: ADMIN });
+    a.equal(r.status, 202, await r.text());
+    const s = await waitFor(async () => { const x = await status(); return x.apply && isTerminal(x.apply.phase) && x; }, 'the apply', 20000);
+    a.equal(s.apply.phase, 'rolled_back', sup.log());
+    a.match(s.apply.error, /does not have the digest/);
+    a.equal(idx(d.calls(), /^compose up /), -1, d.calls().join('\n'));
+  });

@@ -107,11 +107,23 @@ public class AgentResource {
     private com.hmdm.rest.resource.support.ConfigReconciler configReconciler;
     private com.hmdm.rest.resource.support.RolloutRequeuer rolloutRequeuer;
     private com.hmdm.rest.resource.support.InstallHashes installHashes;
+    /** Signs hosted-file URLs in delivered payloads (/files/* refuses anonymous downloads); null signs nothing. */
+    private com.hmdm.rest.resource.support.HostedFileSigner fileSigner;
 
     /**
      * <p>A constructor required by Swagger.</p>
      */
     public AgentResource() {
+    }
+
+    public AgentResource(UnsecureDAO unsecureDAO,
+                         AgentEnrollmentTokenDAO tokenDAO,
+                         AgentCommandDAO commandDAO,
+                         com.hmdm.rest.resource.support.ConfigAppInstaller configAppInstaller,
+                         com.hmdm.rest.resource.support.ConfigReconciler configReconciler,
+                         com.hmdm.rest.resource.support.RolloutRequeuer rolloutRequeuer,
+                         com.hmdm.rest.resource.support.InstallHashes installHashes) {
+        this(unsecureDAO, tokenDAO, commandDAO, configAppInstaller, configReconciler, rolloutRequeuer, installHashes, null);
     }
 
     @Inject
@@ -121,7 +133,9 @@ public class AgentResource {
                          com.hmdm.rest.resource.support.ConfigAppInstaller configAppInstaller,
                          com.hmdm.rest.resource.support.ConfigReconciler configReconciler,
                          com.hmdm.rest.resource.support.RolloutRequeuer rolloutRequeuer,
-                         com.hmdm.rest.resource.support.InstallHashes installHashes) {
+                         com.hmdm.rest.resource.support.InstallHashes installHashes,
+                         com.hmdm.rest.resource.support.HostedFileSigner fileSigner) {
+        this.fileSigner = fileSigner;
         this.unsecureDAO = unsecureDAO;
         this.tokenDAO = tokenDAO;
         this.commandDAO = commandDAO;
@@ -479,7 +493,9 @@ public class AgentResource {
         if (stored.getCreatedAt() != null) {
             wire.setIssuedAt(String.valueOf(stored.getCreatedAt()));
         }
-        wire.setPayload(parsePayload(stored.getPayload()));
+        JsonNode payload = parsePayload(stored.getPayload());
+        wire.setPayload(fileSigner == null || payload == null ? payload
+                : fileSigner.signUrls(payload, System.currentTimeMillis()));
         return wire;
     }
 

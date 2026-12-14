@@ -29,6 +29,9 @@ public class LocalAuth implements HmdmAuthInterface {
         boolean match = PasswordUtil.passwordMatch(password, user.getPassword());
         if (!match) {
             userDAO.setUserLoginFailTime(user, System.currentTimeMillis());
+        } else {
+            // Accounts still stored in the legacy SHA1 format move to the salted PBKDF2 one on their next login.
+            userDAO.upgradePasswordHashIfNeeded(user, password);
         }
         return match;
     }

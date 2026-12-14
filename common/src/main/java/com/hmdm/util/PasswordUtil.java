@@ -1,6 +1,11 @@
 package com.hmdm.util;
 
+import javax.crypto.SecretKeyFactory;
+import javax.crypto.spec.PBEKeySpec;
+import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.util.Base64;
+import java.util.Locale;
 import java.util.Random;
 
 public class PasswordUtil {
@@ -21,19 +26,126 @@ public class PasswordUtil {
     private static int ALPHA_CHAR_START = 62;
     private static int ALPHA_CHAR_END = 76;
 
+    /** The global salt of the legacy {@code SHA1(MD5(pw) + salt)} format. Still read, never written. */
     private static final String PASS_SALT = "5YdSYHyg2U";
+
+    /**
+     * Prefix of the current format: {@code $pbkdf2-sha256$<iterations>$<salt>$<hash>} (salt and hash base64 without
+     * padding). The input is the MD5 hex the console and the JWT login send (the wire format is unchanged), so the slow
+     * per-user salted hash wraps that value.
+     */
+    static final String PBKDF2_PREFIX = "$pbkdf2-sha256$";
+    /** OWASP's figure for PBKDF2-HMAC-SHA256. Stored in each hash, so it can be raised later (see {@link #needsRehash}). */
+    static final int PBKDF2_ITERATIONS = 310000;
+    private static final int SALT_BYTES = 16;
+    private static final int HASH_BYTES = 32;
+    /** PBKDF2 derivations run so far (declared before DUMMY_HASH, which runs one; tests check that every failed check pays for one). */
+    static final java.util.concurrent.atomic.AtomicLong PBKDF2_RUNS = new java.util.concurrent.atomic.AtomicLong();
+
+    /** A fixed, valid hash that no input matches, verified when a login names no user (equal timing). */
+    private static final String DUMMY_HASH = pbkdf2Hash("not-a-password", new byte[SALT_BYTES], PBKDF2_ITERATIONS);
 
     public static String getHashFromRaw(String password) {
         String md5 = CryptoUtil.getMD5String(password);
         return getHashFromMd5(md5);
     }
 
+    /** The stored form of a password given as its MD5 hex: a fresh per-user salted PBKDF2 hash. */
     public static String getHashFromMd5(String md5) {
+        byte[] salt = new byte[SALT_BYTES];
+        random.nextBytes(salt);
+        return pbkdf2Hash(normalizeMd5(md5), salt, PBKDF2_ITERATIONS);
+    }
+
+    /** The legacy stored form, {@code SHA1(MD5(pw) + global salt)}: only to verify accounts not upgraded yet. */
+    static String legacyHashFromMd5(String md5) {
         return CryptoUtil.getSHA1String(md5 + PASS_SALT);
     }
 
+    /**
+     * True when {@code enteredPass} (the MD5 hex of the password) matches the stored {@code dbPass}, in the current
+     * format or the legacy one.
+     */
     public static boolean passwordMatch(String enteredPass, String dbPass) {
-        return getHashFromMd5(enteredPass).equalsIgnoreCase(dbPass);
+        if (enteredPass == null || dbPass == null) {
+            return false;
+        }
+        if (dbPass.startsWith(PBKDF2_PREFIX)) {
+            return pbkdf2Matches(normalizeMd5(enteredPass), dbPass);
+        }
+        if (legacyHashFromMd5(enteredPass).equalsIgnoreCase(dbPass)) {
+            return true;
+        }
+        // A failed legacy check would otherwise be far cheaper than a failed PBKDF2 one (and than the dummy check run
+        // for an unknown login), so its timing would tell a not-yet-migrated account apart: spend the same.
+        dummyVerify(enteredPass);
+        return false;
+    }
+
+    /** True when {@code dbPass} should be rewritten in the current format after a successful login. */
+    public static boolean needsRehash(String dbPass) {
+        if (dbPass == null || !dbPass.startsWith(PBKDF2_PREFIX)) {
+            return true;
+        }
+        String[] parts = dbPass.substring(PBKDF2_PREFIX.length()).split("\\$", -1);
+        try {
+            return parts.length != 3 || Integer.parseInt(parts[0]) < PBKDF2_ITERATIONS;
+        } catch (NumberFormatException e) {
+            return true;
+        }
+    }
+
+    /** Spends what a real verification costs, so a login naming no user is not told apart by its timing. */
+    public static void dummyVerify(String enteredPass) {
+        pbkdf2Matches(normalizeMd5(enteredPass == null ? "" : enteredPass), DUMMY_HASH);
+    }
+
+    /** MD5 hex is case-insensitive: hash one spelling of it (the clients send upper case). */
+    private static String normalizeMd5(String md5) {
+        return md5 == null ? "" : md5.toUpperCase(Locale.ROOT);
+    }
+
+    private static String pbkdf2Hash(String input, byte[] salt, int iterations) {
+        Base64.Encoder enc = Base64.getEncoder().withoutPadding();
+        return PBKDF2_PREFIX + iterations + "$" + enc.encodeToString(salt) + "$" + enc.encodeToString(pbkdf2(input, salt, iterations));
+    }
+
+    private static boolean pbkdf2Matches(String input, String stored) {
+        String[] parts = stored.substring(PBKDF2_PREFIX.length()).split("\\$", -1);
+        if (parts.length != 3) {
+            return false;
+        }
+        try {
+            int iterations = Integer.parseInt(parts[0]);
+            if (iterations < 1 || iterations > 10_000_000) {
+                return false;
+            }
+            Base64.Decoder dec = Base64.getDecoder();
+            byte[] salt = dec.decode(parts[1]);
+            byte[] expected = dec.decode(parts[2]);
+            if (expected.length == 0) {
+                return false;
+            }
+            return MessageDigest.isEqual(expected, pbkdf2(input, salt, iterations, expected.length));
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
+    private static byte[] pbkdf2(String input, byte[] salt, int iterations) {
+        return pbkdf2(input, salt, iterations, HASH_BYTES);
+    }
+
+    private static byte[] pbkdf2(String input, byte[] salt, int iterations, int bytes) {
+        PBKDF2_RUNS.incrementAndGet();
+        PBEKeySpec spec = new PBEKeySpec(input.toCharArray(), salt, iterations, bytes * 8);
+        try {
+            return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).getEncoded();
+        } catch (Exception e) {
+            throw new IllegalStateException("PBKDF2WithHmacSHA256 unavailable", e);
+        } finally {
+            spec.clearPassword();
+        }
     }
 
     public static boolean checkPassword(String password, int length, int strength) {

@@ -924,6 +924,9 @@ done < <(find "$REPO/install/emails" -type f -print0)
 agent_fetch_cleanup   # the fetched release files are no longer needed (the EXIT trap covers every other path)
 # Headwind launcher device routes: off unless 1, kept across re-runs like the settings below.
 X_LEGACY_DEVICE_API=$(root_param LEGACY_DEVICE_API legacy.device.api 0)
+# /files/* refuses anonymous downloads when 1, serves them when 0 (agent URLs are signed; agent.apk and main apps stay
+# public). Empty (the default) lets the server decide: on, unless the legacy device API is on.
+X_FILES_PROTECTED=$(root_param FILES_PROTECTED files.protected "")
 # SMTP (password-recovery email): the Docker .env's variables. Read here, after the deferred ROOT.xml read above.
 X_SMTP_HOST=$(root_param SMTP_HOST smtp.host "")
 X_SMTP_PORT=$(root_param SMTP_PORT smtp.port 25)
@@ -939,6 +942,8 @@ tc_write conf/Catalina/localhost/ROOT.xml cat <<XML
     <!-- SPA fallback: serve index.html for client-side routes so a reload on /devices etc. works.
          Rules live in webapps/ROOT/WEB-INF/rewrite.config (written below). -->
     <Valve className="org.apache.catalina.valves.rewrite.RewriteValve"/>
+    <!-- Session cookie: SameSite=Lax. Secure is set when the request reached Tomcat over HTTPS. -->
+    <CookieProcessor className="org.apache.tomcat.util.http.Rfc6265CookieProcessor" sameSiteCookies="lax"/>
     <Parameter name="JDBC.driver"   value="org.postgresql.Driver"/>
     <Parameter name="JDBC.url"      value="jdbc:postgresql://127.0.0.1:5432/mdmesh"/>
     <Parameter name="JDBC.username" value="mdmesh"/>
@@ -949,6 +954,7 @@ tc_write conf/Catalina/localhost/ROOT.xml cat <<XML
     <Parameter name="usage.scenario"    value="private"/>
     <Parameter name="secure.enrollment" value="0"/>
     <Parameter name="legacy.device.api" value="${X_LEGACY_DEVICE_API}"/>
+    <Parameter name="files.protected"   value="${X_FILES_PROTECTED}"/>
     <Parameter name="hash.secret"       value="${HASH_SECRET}"/>
     <Parameter name="jwt.secretkey"     value="${JWT_SECRET}"/>
     <Parameter name="plugins.files.directory" value="${BASE_DIR}/plugins"/>
