@@ -130,11 +130,19 @@ public class SignupResource {
     @Path("/canSignup")
     @Produces(MediaType.APPLICATION_JSON)
     public Response canSignup() {
-        if (emailService.isConfigured() && customerSignup) {
+        if (signupEnabled()) {
             return Response.OK();
         } else {
             return Response.ERROR();
         }
+    }
+
+    /**
+     * <p>Self-signup creates a new customer with an administrator account, so every step of it must honour the
+     * <code>customer.signup</code> setting, not only the informational {@link #canSignup()} probe.</p>
+     */
+    private boolean signupEnabled() {
+        return customerSignup && emailService.isConfigured();
     }
 
 
@@ -148,6 +156,9 @@ public class SignupResource {
     @Consumes(MediaType.APPLICATION_JSON)
     @Produces(MediaType.APPLICATION_JSON)
     public Response verifyEmail(PendingSignup signupData) {
+        if (!signupEnabled()) {
+            return Response.ERROR();
+        }
         signupData.setEmail(signupData.getEmail().toLowerCase());
         // Check email existence
         Customer dbCustomer = unsecureDAO.getCustomerByEmailUnsecure(signupData.getEmail());
@@ -189,6 +200,9 @@ public class SignupResource {
     @Path("/verifyToken/{token}")
     @Produces(MediaType.APPLICATION_JSON)
     public Response verifyToken(@PathParam("token") @ApiParam("Customer's token") String token) {
+        if (!signupEnabled()) {
+            return Response.ERROR();
+        }
         PendingSignup signup = pendingSignupDAO.getByToken(token);
         if (signup == null) {
             return Response.OBJECT_NOT_FOUND_ERROR();
@@ -207,6 +221,9 @@ public class SignupResource {
     @Consumes(MediaType.APPLICATION_JSON)
     @Produces(MediaType.APPLICATION_JSON)
     public Response complete(SignupCompleteRequest data) {
+        if (!signupEnabled()) {
+            return Response.ERROR();
+        }
         try {
             Customer dbCustomer = unsecureDAO.getCustomerByNameUnsecure(data.getName());
             if (dbCustomer != null) {
