@@ -48,6 +48,7 @@ import javax.servlet.http.HttpSession;
 import javax.ws.rs.Consumes;
 import javax.ws.rs.DELETE;
 import javax.ws.rs.GET;
+import javax.ws.rs.POST;
 import javax.ws.rs.PUT;
 import javax.ws.rs.Path;
 import javax.ws.rs.PathParam;
@@ -117,8 +118,7 @@ public class UserResource {
             if (userDetails == null) {
                 return Response.ERROR("error.user.not.found");
             }
-            userDetails.setPassword(null);
-            return Response.OK(userDetails);
+            return Response.OK(withoutSecrets(userDetails));
         })
         .orElse(Response.PERMISSION_DENIED());
     }
@@ -136,9 +136,7 @@ public class UserResource {
     public Response getCurrentUserDetails() {
         return SecurityContext.get().getCurrentUser().map(u -> {
             User userDetails = userDAO.getUserDetails(u.getId());
-            userDetails.setPassword(null);
-
-            return Response.OK(userDetails);
+            return Response.OK(userDetails == null ? null : withoutSecrets(userDetails));
         }).orElse(Response.OK(null));
     }
 
@@ -435,7 +433,7 @@ public class UserResource {
         }
     }
 
-    @GET
+    @POST
     @Path("/impersonate/{id}")
     @Produces(MediaType.APPLICATION_JSON)
     public Response login(@PathParam("id") Integer id,
@@ -475,6 +473,20 @@ public class UserResource {
             return Response.OK( user );
 
         }).orElse(Response.PERMISSION_DENIED());
+    }
+
+    /**
+     * The user record as a response carries it: no password hash, auth token (it signs the session and JWTs) or
+     * two-factor secret. The fields are also write-only for JSON; clearing them here keeps that true whatever
+     * serializer or view writes the response. {@code details} is a fresh database read, never the session's user.
+     */
+    static User withoutSecrets(User details) {
+        details.setPassword(null);
+        details.setAuthToken(null);
+        details.setTwoFactorSecret(null);
+        details.setPasswordResetToken(null);
+        details.setAuthData(null);
+        return details;
     }
 
     private boolean isCurrentPassword(User currentUser, String password) {

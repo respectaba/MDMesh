@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <Context>
+    <!-- Session cookie: SameSite=Lax -->
+    <CookieProcessor className="org.apache.tomcat.util.http.Rfc6265CookieProcessor" sameSiteCookies="lax"/>
     <!-- database settings -->
     <Parameter name="JDBC.driver"   value="${jdbc.driver}"/>
     <Parameter name="JDBC.url"      value="${jdbc.url}"/>
@@ -23,6 +25,9 @@
     <Parameter name="secure.enrollment" value="${secure.enrollment}"/>
     <!-- Headwind launcher device routes (and the MQTT broker): off unless 1 -->
     <Parameter name="legacy.device.api" value="${legacy.device.api}"/>
+    <!-- 1 (default): /files/* refuses anonymous downloads (signed agent URLs, console session/JWT, or launcher
+         signature). /files/agent.apk and configuration main apps stay public. 0: the old public behaviour. -->
+    <Parameter name="files.protected" value="${files.protected}"/>
     <Parameter name="hash.secret" value="${hash.secret}"/>
 
     <Parameter name="role.orgadmin.id" value="${role.orgadmin.id}"/>

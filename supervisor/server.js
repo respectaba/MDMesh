@@ -7,7 +7,7 @@ const os = require('os');
 const cp = require('child_process');
 const path = require('path');
 const crypto = require('crypto');
-const { pickRelease, shapeStatus, imageTags, isTerminal, apkAsset, sha256Matches, recoveryPage, isPublishTemp, fetchAsset,
+const { pickRelease, shapeStatus, imageTags, imageDigests, isTerminal, apkAsset, sha256Matches, recoveryPage, isPublishTemp, fetchAsset,
   envValue, applyLine, applyRefusal } = require('./lib');
 
 const PORT = +(process.env.SUPERVISOR_PORT || 9000);
@@ -287,8 +287,8 @@ function refreshStatus() {
 // Spawn a phase-emitting script (apply.sh/rollback.sh) and stream its PHASE/ERR lines into the live
 // `apply` view. A terminal PHASE line is held back (applyLine ignores it) and handed to `onClose(code, final)`, which
 // publishes it together with the new `current`. Shared by apply + rollback.
-function spawnPhases(args, onClose) {
-  const child = cp.spawn('bash', args, { cwd: process.env.COMPOSE_PROJECT_DIR || '/project', env: process.env });
+function spawnPhases(args, onClose, extraEnv) {
+  const child = cp.spawn('bash', args, { cwd: process.env.COMPOSE_PROJECT_DIR || '/project', env: { ...process.env, ...(extraEnv || {}) } });
   let buf = '';
   let final = null;
   const onData = (d) => {
@@ -320,6 +320,10 @@ function startApply(trigger) {
 
   apply = { phase: 'authorizing', fromVersion: currentVersion, toVersion, trigger, startedAt: Date.now(), finishedAt: null, error: null };
   state.apply = apply;
+  // Digests from the signed manifest (empty for an older manifest): apply.sh refuses images whose pulled digest differs,
+  // so a tag swapped in the registry after the release was signed is never run.
+  const digests = imageDigests(lastManifest);
+  const digestEnv = { EXPECT_SERVER_DIGEST: digests.server || '', EXPECT_WEB_DIGEST: digests.web || '' };
   spawnPhases([APPLY_SCRIPT, toVersion], (code, final) => {
     // .env is the record of what is running now: toVersion on success, the restored version after apply.sh rolled back.
     currentVersion = readCurrentVersion(code === 0 ? toVersion : currentVersion);
@@ -330,7 +334,7 @@ function startApply(trigger) {
     else if (toVersion === skipVersion) clearAutoSkip(); // it runs now (applied by hand): nothing left to skip
     refreshStatus(); // current + updateAvailable now, then ask GitHub
     poll();
-  });
+  }, digestEnv);
   return { ok: true };
 }
 

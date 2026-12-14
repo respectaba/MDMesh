@@ -157,6 +157,27 @@ if ! dc pull --quiet server caddy; then   # --quiet: no per-layer progress; erro
   exit 1
 fi
 
+# ---------------- verify image digests ----------------
+# The signed manifest pins each image's digest (EXPECT_SERVER_DIGEST / EXPECT_WEB_DIGEST, passed by server.js; empty for
+# a manifest from before digests were published, which keeps the old tag-only behaviour). A tag re-pointed in the
+# registry after the release was signed pulls a different image: refuse it before any container changes.
+verify_digest() {   # verify_digest <service> <sha256:...>
+  local svc="$1" want="$2" ref digests
+  [ -n "$want" ] || return 0
+  case "$want" in sha256:*) ;; *) errln "the manifest's digest for $svc is malformed"; return 1 ;; esac
+  ref="$(dc config --images "$svc" 2>/dev/null | head -n 1)"
+  if [ -z "$ref" ]; then errln "could not resolve the $svc image to check its digest"; return 1; fi
+  digests="$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$ref" 2>/dev/null)"
+  if ! printf '%s\n' "$digests" | grep -qE "@${want}\$"; then
+    errln "the pulled $svc image ($ref) does not have the digest the signed manifest names ($want); not applying"
+    return 1
+  fi
+}
+if ! verify_digest server "${EXPECT_SERVER_DIGEST:-}" || ! verify_digest caddy "${EXPECT_WEB_DIGEST:-}"; then
+  rollback env-only
+  exit 1
+fi
+
 # ---------------- recreate ----------------
 phase recreate
 if ! dc up -d --no-deps server caddy; then

@@ -40,7 +40,9 @@ import com.hmdm.persistence.ApplicationDAO;
 import com.hmdm.rest.filter.PublicIPFilter;
 import com.hmdm.rest.json.Response;
 import com.hmdm.util.CryptoUtil;
+import com.hmdm.util.HostedFileTokens;
 import com.hmdm.util.HostedFiles;
+import com.hmdm.rest.resource.support.FilesConsoleAuth;
 import org.apache.commons.io.IOUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -53,6 +55,12 @@ public class DownloadFilesServlet extends HttpServlet {
 
     private boolean secureEnrollment;
     private String hashSecret;
+    /** {@code files.protected}: anonymous downloads are refused (see {@link #allowed}). */
+    private boolean filesProtected;
+    private FilesConsoleAuth consoleAuth;
+
+    /** The agent APK QR provisioning points at: Android's setup wizard downloads it with no credentials. */
+    static final String PUBLIC_AGENT_APK = "agent.apk";
 
     private static final String HEADER_ENROLLMENT_SIGNATURE = "X-Request-Signature";
     private static final String CONTENT_TYPE_APK = "application/vnd.android.package-archive";
@@ -64,12 +72,16 @@ public class DownloadFilesServlet extends HttpServlet {
                                 PublicIPFilter publicIPFilter,
                                 @Named("files.directory") String filesDirectory,
                                 @Named("secure.enrollment") boolean secureEnrollment,
-                                @Named("hash.secret") String hashSecret) {
+                                @Named("hash.secret") String hashSecret,
+                                @Named("files.protected") boolean filesProtected,
+                                FilesConsoleAuth consoleAuth) {
         this.applicationDAO = applicationDAO;
         this.baseDirectory = new File(filesDirectory);
         this.publicIPFilter = publicIPFilter;
         this.secureEnrollment = secureEnrollment;
         this.hashSecret = hashSecret;
+        this.filesProtected = filesProtected;
+        this.consoleAuth = consoleAuth;
         if (!this.baseDirectory.exists()) {
             this.baseDirectory.mkdirs();
         }
@@ -87,22 +99,9 @@ public class DownloadFilesServlet extends HttpServlet {
             return;
         }
 
-        if (secureEnrollment && !applicationDAO.isMainApp("%" + path)) {
-            String signature = req.getHeader(HEADER_ENROLLMENT_SIGNATURE);
-            if (signature == null) {
-                log.warn("No signature for file request " + req.getRequestURL().toString());
-                resp.sendError(403);
-                return;
-            }
-            try {
-                String goodSignature = CryptoUtil.getSHA1String(hashSecret + path);
-                if (!signature.equalsIgnoreCase(goodSignature)) {
-                    log.warn("Wrong signature for file request " + path + ": " + signature + " Should be: " + goodSignature);
-                    resp.sendError(403);
-                    return;
-                }
-            } catch (Exception e) {
-            }
+        if (!allowed(req, path)) {
+            resp.sendError(403);
+            return;
         }
 
         File file = resolveRequestedFile(this.baseDirectory, req.getRequestURI());
@@ -145,6 +144,56 @@ public class DownloadFilesServlet extends HttpServlet {
             resp.sendError(404);
         }
 
+    }
+
+    /**
+     * <p>Whether this download may be served.</p>
+     *
+     * <p>With {@code files.protected} on (the default) a request must carry one of: a valid {@link HostedFileTokens}
+     * token (the URLs the server hands to enrolled devices), the Headwind launcher's {@code X-Request-Signature}, or a
+     * signed-in console session / API JWT. Two files stay public because a device downloads them before it has any
+     * credential: the agent APK QR provisioning points at ({@code /files/agent.apk}) and a configuration's main
+     * (launcher) app.</p>
+     *
+     * <p>With it off, the behaviour is the previous one: public, unless {@code secure.enrollment} demands the launcher
+     * signature.</p>
+     */
+    boolean allowed(HttpServletRequest req, String path) {
+        if (!filesProtected) {
+            return !secureEnrollment || isMainApp(path) || launcherSignatureValid(req, path);
+        }
+        if (PUBLIC_AGENT_APK.equals(path) || isMainApp(path)) {
+            return true;
+        }
+        if (HostedFileTokens.verify(path, req.getParameter(HostedFileTokens.PARAM), hashSecret, System.currentTimeMillis())) {
+            return true;
+        }
+        if (req.getHeader(HEADER_ENROLLMENT_SIGNATURE) != null) {
+            return launcherSignatureValid(req, path);
+        }
+        if (consoleAuth != null && consoleAuth.isSignedIn(req)) {
+            return true;
+        }
+        log.debug("Refused anonymous download of {}", path);
+        return false;
+    }
+
+    private boolean isMainApp(String path) {
+        return applicationDAO != null && applicationDAO.isMainApp("%" + path);
+    }
+
+    private boolean launcherSignatureValid(HttpServletRequest req, String path) {
+        String signature = req.getHeader(HEADER_ENROLLMENT_SIGNATURE);
+        if (signature == null || hashSecret == null) {
+            log.warn("No signature for file request " + req.getRequestURL());
+            return false;
+        }
+        String goodSignature = CryptoUtil.getSHA1String(hashSecret + path);
+        if (!CryptoUtil.constantTimeEquals(signature.toUpperCase(java.util.Locale.ROOT), goodSignature.toUpperCase(java.util.Locale.ROOT))) {
+            log.warn("Wrong signature for file request {}", path);
+            return false;
+        }
+        return true;
     }
 
     /**

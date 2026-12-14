@@ -26,6 +26,9 @@ import javax.inject.Singleton;
 import com.hmdm.persistence.CustomerDAO;
 import com.hmdm.util.BackgroundTaskRunnerService;
 import com.hmdm.util.PasswordUtil;
+import com.hmdm.security.LoginThrottle;
+import javax.servlet.http.HttpServletRequest;
+import javax.ws.rs.core.Context;
 import io.swagger.annotations.Api;
 import io.swagger.annotations.ApiOperation;
 import io.swagger.annotations.ApiResponse;
@@ -111,28 +114,38 @@ public class JWTAuthResource {
     @Path( "/login" )
     @Consumes( MediaType.APPLICATION_JSON )
     @Produces( MediaType.APPLICATION_JSON )
-    public Response login(UserCredentials credentials){
+    public Response login(UserCredentials credentials, @Context HttpServletRequest request){
         try {
             if (credentials.getLogin() == null || credentials.getPassword() == null) {
                 return Response.status(Response.Status.BAD_REQUEST).build();
             }
 
+            // Brute-force protection: refused at once with 429 (no sleeping request threads); see LoginThrottle.
+            LoginThrottle throttle = LoginThrottle.shared();
+            String clientIp = LoginThrottle.throttleAddress(request);
+            long retryAfter = throttle.retryAfterSeconds(clientIp, credentials.getLogin());
+            if (retryAfter > 0) {
+                return Response.status(429).header("Retry-After", String.valueOf(retryAfter)).build();
+            }
+
             User user = userDAO.findByLoginOrEmail(credentials.getLogin());
             if (user == null) {
-                Thread.sleep(1000);
-                return Response.status(Response.Status.UNAUTHORIZED).build();
-            } else if (user.getLastLoginFail() > System.currentTimeMillis() - 1000) {
-                Thread.sleep(1000);
+                // Same cost as a real check, so the response time does not say whether the login exists.
+                PasswordUtil.dummyVerify(credentials.getPassword());
+                throttle.recordFailure(clientIp, credentials.getLogin());
                 return Response.status(Response.Status.UNAUTHORIZED).build();
             } else if (!PasswordUtil.passwordMatch(credentials.getPassword(), user.getPassword())) {
                 userDAO.setUserLoginFailTime(user, System.currentTimeMillis());
-                Thread.sleep(1000);
+                throttle.recordFailure(clientIp, credentials.getLogin());
                 return Response.status(Response.Status.UNAUTHORIZED).build();
             } else if (userDAO.isTwoFactorRequired(user)) {
                 // A token is issued on the password alone, so it can't be issued where a second factor is required
                 log.warn("Token not issued for user {}: two-factor authentication is required", user.getLogin());
                 return Response.status(Response.Status.FORBIDDEN).build();
             } else {
+                throttle.recordSuccess(credentials.getLogin());
+                // Legacy SHA1-format hashes move to the salted PBKDF2 format on a successful login.
+                userDAO.upgradePasswordHashIfNeeded(user, credentials.getPassword());
                 this.taskRunner.submitTask(() -> {
                     this.customerDAO.recordLastLoginTime(user.getCustomerId(), System.currentTimeMillis());
                 });

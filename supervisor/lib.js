@@ -47,6 +47,8 @@ function applyRefusal({ manifest, current, skipVersion }) {
   const to = manifest.version;
   if (!to) return 'the verified manifest has no version';
   if (!parseSemver(to)) return `the verified release version "${to}" is not a release version (X.Y.Z), so it cannot be applied`;
+  const digests = imageDigests(manifest);
+  if (digests.error) return digests.error;
   if (!parseSemver(current)) return `the running version "${current}" is not a release version (X.Y.Z), so it cannot be compared: update by hand`;
   if (semverGt(to, current)) return null;
   if (to === current || !semverGt(current, to)) {
@@ -65,6 +67,21 @@ function imageTags(manifest) {
     webImage: c.webImage || null,
     version: (manifest && manifest.version) || null,
   };
+}
+
+/** The image digests a verified manifest pins (`components.serverImageDigest` / `webImageDigest`, `sha256:<64 hex>`).
+ *  Older manifests carry none: { server: null, web: null } and the update runs on tags alone, as before. A digest that
+ *  is present but malformed is an error, so a signed manifest can never silently skip the check. */
+function imageDigests(manifest) {
+  const c = (manifest && manifest.components) || {};
+  const out = { server: null, web: null };
+  for (const [key, field] of [['server', 'serverImageDigest'], ['web', 'webImageDigest']]) {
+    const v = c[field];
+    if (v === undefined || v === null || v === '') continue;
+    if (typeof v !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(v)) return { error: `the verified manifest's ${field} is not a sha256 digest` };
+    out[key] = v;
+  }
+  return out;
 }
 
 /** Resolve the downloadable APK for a verified release: the manifest's apk block + the GitHub asset's
@@ -199,6 +216,6 @@ function recoveryPage(html, applySupported) {
 
 module.exports = {
   parseSemver, semverGt, pickRelease, shapeStatus,
-  imageTags, nextPhase, isTerminal, APPLY_PHASES, APPLY_TERMINAL,
+  imageTags, imageDigests, nextPhase, isTerminal, APPLY_PHASES, APPLY_TERMINAL,
   apkAsset, sha256Matches, recoveryPage, isPublishTemp, assetRequest, fetchAsset, envValue, applyLine, applyRefusal,
 };

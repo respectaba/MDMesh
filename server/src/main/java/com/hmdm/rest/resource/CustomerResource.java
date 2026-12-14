@@ -231,7 +231,7 @@ public class CustomerResource {
         }
     }
 
-    @GET
+    @POST
     @Path("/impersonate/{id}")
     @Produces(MediaType.APPLICATION_JSON)
     public Response impersonateCustomer(@PathParam("id") Integer id,

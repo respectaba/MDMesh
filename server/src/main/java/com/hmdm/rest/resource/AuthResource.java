@@ -32,6 +32,7 @@ import com.hmdm.rest.json.Response;
 import com.hmdm.rest.json.UserCredentials;
 import com.hmdm.persistence.domain.User;
 import com.hmdm.rest.json.view.user.UserView;
+import com.hmdm.security.LoginThrottle;
 import com.hmdm.service.EmailService;
 import com.hmdm.service.RsaKeyService;
 import com.hmdm.util.BackgroundTaskRunnerService;
@@ -110,42 +111,57 @@ public class AuthResource {
     @Consumes( MediaType.APPLICATION_JSON )
     @Produces( MediaType.APPLICATION_JSON )
     public Response login( UserCredentials credentials,
-                           @Context HttpServletRequest req ) throws InterruptedException {
+                           @Context HttpServletRequest req ) {
         if ( credentials.getLogin() == null || credentials.getPassword() == null ) {
             return Response.ERROR();
         }
 
-        User user = authEngine.findUser(credentials.getLogin());
-        if (user == null) {
-            Thread.sleep(1000);
-            return Response.ERROR();
-        }
-        if (user.getLastLoginFail() > System.currentTimeMillis() - 1000) {
-            // No delay to avoid server overload while there's a brute force attack
-            Thread.sleep(1000);
-            return Response.ERROR();
+        // Brute-force protection: refused at once with 429 (no sleeping request threads); see LoginThrottle.
+        LoginThrottle throttle = LoginThrottle.shared();
+        String clientIp = LoginThrottle.throttleAddress(req);
+        long retryAfter = throttle.retryAfterSeconds(clientIp, credentials.getLogin());
+        if (retryAfter > 0) {
+            throw tooManyAttempts(retryAfter);
         }
 
         String password = null;
         if (transmitPassword) {
-            byte[] passEnc = Base64.getDecoder().decode(credentials.getPassword());
-            password = rsaKeyService.decrypt(passEnc);
+            try {
+                byte[] passEnc = Base64.getDecoder().decode(credentials.getPassword());
+                password = rsaKeyService.decrypt(passEnc);
+            } catch (RuntimeException e) {
+                password = null;
+            }
         } else {
             password = credentials.getPassword();
         }
 
-        // Web app sends MD5 hash, we need to re-hash it to compare with the DB value
-        if (!authEngine.authenticate(user, password)) {
-            Thread.sleep(1000);
+        User user = authEngine.findUser(credentials.getLogin());
+        if (user == null || password == null) {
+            // Same cost as a real check, so the response time does not say whether the login exists.
+            PasswordUtil.dummyVerify(password);
+            throttle.recordFailure(clientIp, credentials.getLogin());
             return Response.ERROR();
         }
+
+        // Web app sends MD5 hash, we need to re-hash it to compare with the DB value
+        if (!authEngine.authenticate(user, password)) {
+            throttle.recordFailure(clientIp, credentials.getLogin());
+            return Response.ERROR();
+        }
+        throttle.recordSuccess(credentials.getLogin());
 
         try {
             this.taskRunner.submitTask(() -> {
                 this.customerDAO.recordLastLoginTime(user.getCustomerId(), System.currentTimeMillis());
             });
 
-            HttpSession userSession = req.getSession();
+            // A new session id at login (session fixation): an id issued before authentication is never reused.
+            HttpSession previous = req.getSession(false);
+            if (previous != null) {
+                previous.invalidate();
+            }
+            HttpSession userSession = req.getSession(true);
             userSession.setAttribute(AuthFilter.sessionCredentials, user );
 
             Settings settings = settingsDAO.getSettings(user.getCustomerId());
@@ -172,6 +188,15 @@ public class AuthResource {
             e.printStackTrace();
             return Response.INTERNAL_ERROR();
         }
+    }
+
+    /** HTTP 429 with Retry-After, for a login refused by {@link LoginThrottle}. */
+    static WebApplicationException tooManyAttempts(long retryAfterSeconds) {
+        return new WebApplicationException(javax.ws.rs.core.Response.status(429)
+                .header("Retry-After", String.valueOf(retryAfterSeconds))
+                .type(MediaType.APPLICATION_JSON)
+                .entity(Response.ERROR("error.login.throttled"))
+                .build());
     }
 
     /**

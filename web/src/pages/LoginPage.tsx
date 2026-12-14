@@ -27,6 +27,8 @@ export function LoginPage() {
     } catch (err) {
       if (err instanceof ApiError && err.httpStatus === 0) {
         setError('Cannot reach the server. Check that it is running.');
+      } else if (err instanceof ApiError && err.httpStatus === 429) {
+        setError('Too many sign-in attempts. Wait a few minutes, then try again.');
       } else {
         setError('Wrong login or password');
       }

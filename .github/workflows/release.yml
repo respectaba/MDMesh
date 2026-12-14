@@ -201,8 +201,13 @@ jobs:
           PROTO: ${{ steps.ver.outputs.proto }}
         run: |
           sudo apt-get update -y && sudo apt-get install -y minisign
+          # The registry digests of the images just pushed: signed into the manifest, and checked by the updater after
+          # it pulls, so a tag re-pointed later (a compromised registry account) is refused instead of run.
+          digest() { docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$1"; }
+          SERVER_DIGEST=$(digest "$SERVER_IMG"); WEB_DIGEST=$(digest "$WEB_IMG")
+          echo "server ${SERVER_IMG} -> ${SERVER_DIGEST}"; echo "web ${WEB_IMG} -> ${WEB_DIGEST}"
           release/build-manifest.sh "$VERSION" stable \
-            "$SERVER_IMG" "$WEB_IMG" mdmesh-agent.apk "$CODE" "$CK" "$PROTO"
+            "$SERVER_IMG" "$WEB_IMG" mdmesh-agent.apk "$CODE" "$CK" "$PROTO" "$SERVER_DIGEST" "$WEB_DIGEST"
           release/sign-manifest.sh manifest.json
 
       # --- Publish ---
