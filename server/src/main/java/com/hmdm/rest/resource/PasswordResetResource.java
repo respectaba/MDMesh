@@ -135,7 +135,8 @@ public class PasswordResetResource {
             user.setPasswordReset(false);
             user.setPasswordResetToken(null);
             unsecureDAO.setUserNewPasswordUnsecure(user);
-            return Response.OK(user);
+            // Public endpoint: never echo the user record, which carries the auth token and 2FA secret.
+            return Response.OK();
         } catch (Exception e) {
             logger.error("Unexpected error when resetting the user password", e);
             return Response.INTERNAL_ERROR();

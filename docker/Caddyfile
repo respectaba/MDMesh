@@ -20,6 +20,14 @@
 	@secure protocol https
 	header @secure >Strict-Transport-Security "max-age=31536000"
 
+	# The console can lock and wipe devices: refuse framing by other sites (clickjacking), MIME sniffing
+	# and full-URL referrers. Same-origin framing stays allowed. `>` sets these on every response,
+	# proxied ones included, without duplicating a header the upstream already sent.
+	header >X-Frame-Options "SAMEORIGIN"
+	header >Content-Security-Policy "frame-ancestors 'self'"
+	header >X-Content-Type-Options "nosniff"
+	header >Referrer-Policy "strict-origin-when-cross-origin"
+
 	# Canonical agent-APK URL: /files/agent.apk works on BOTH deployment shapes (native serves a
 	# real file from Tomcat; here it's the supervisor's sha256-verified release mirror — the same
 	# upstream as /update/agent.apk, which stays below for back-compat). The exact-path matcher
