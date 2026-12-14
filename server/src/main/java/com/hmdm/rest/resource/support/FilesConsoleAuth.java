@@ -24,7 +24,7 @@ import javax.servlet.http.HttpSession;
  * The same checks {@link AuthFilter} and the JWT filter make on {@code /rest/private/*}, for the download servlet: a
  * console session that finished any two-factor step, whose user still exists, is not in a forced password reset, and
  * still holds the account's current auth token; or a valid API JWT with the current auth token, on an account that
- * does not require two-factor authentication.
+ * is not in a forced password reset and does not require two-factor authentication.
  */
 @Singleton
 public class FilesConsoleAuth {
@@ -70,7 +70,8 @@ public class FilesConsoleAuth {
         String jwt = header.substring(7).trim();
         User authUser = jwt.isEmpty() ? null : tokenProvider.userForValidToken(jwt);
         User dbUser = authUser == null ? null : userDAO.findByLoginOrEmail(authUser.getLogin());
-        return dbUser != null && dbUser.getAuthToken() != null && dbUser.getAuthToken().equals(authUser.getAuthToken())
-                && !userDAO.isTwoFactorRequired(dbUser);
+        // As AuthFilter: an account in a forced password reset may do nothing but reset it.
+        return dbUser != null && !dbUser.isPasswordReset() && dbUser.getAuthToken() != null
+                && dbUser.getAuthToken().equals(authUser.getAuthToken()) && !userDAO.isTwoFactorRequired(dbUser);
     }
 }

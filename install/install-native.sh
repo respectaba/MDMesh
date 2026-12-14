@@ -924,8 +924,9 @@ done < <(find "$REPO/install/emails" -type f -print0)
 agent_fetch_cleanup   # the fetched release files are no longer needed (the EXIT trap covers every other path)
 # Headwind launcher device routes: off unless 1, kept across re-runs like the settings below.
 X_LEGACY_DEVICE_API=$(root_param LEGACY_DEVICE_API legacy.device.api 0)
-# /files/* refuses anonymous downloads unless 0 (agent URLs are signed; agent.apk and main apps stay public).
-X_FILES_PROTECTED=$(root_param FILES_PROTECTED files.protected 1)
+# /files/* refuses anonymous downloads when 1, serves them when 0 (agent URLs are signed; agent.apk and main apps stay
+# public). Empty (the default) lets the server decide: on, unless the legacy device API is on.
+X_FILES_PROTECTED=$(root_param FILES_PROTECTED files.protected "")
 # SMTP (password-recovery email): the Docker .env's variables. Read here, after the deferred ROOT.xml read above.
 X_SMTP_HOST=$(root_param SMTP_HOST smtp.host "")
 X_SMTP_PORT=$(root_param SMTP_PORT smtp.port 25)

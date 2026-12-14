@@ -66,4 +66,19 @@ public class PasswordHashFormatTest {
         PasswordUtil.dummyVerify(null);
         PasswordUtil.dummyVerify(MD5);
     }
+
+    @Test
+    public void aFailedLegacyCheckCostsAsMuchAsAFailedPbkdf2One() {
+        String legacy = PasswordUtil.legacyHashFromMd5(MD5);
+        long before = PasswordUtil.PBKDF2_RUNS.get();
+        assertFalse(PasswordUtil.passwordMatch(CryptoUtil.getMD5String("wrong"), legacy));
+        assertEquals("a wrong password against a legacy hash runs one PBKDF2, like an unknown login",
+                1, PasswordUtil.PBKDF2_RUNS.get() - before);
+        before = PasswordUtil.PBKDF2_RUNS.get();
+        PasswordUtil.dummyVerify(MD5);
+        assertEquals(1, PasswordUtil.PBKDF2_RUNS.get() - before);
+        before = PasswordUtil.PBKDF2_RUNS.get();
+        assertFalse(PasswordUtil.passwordMatch(CryptoUtil.getMD5String("wrong"), PasswordUtil.getHashFromMd5(MD5)));
+        assertEquals("hash + failed check", 2, PasswordUtil.PBKDF2_RUNS.get() - before);
+    }
 }

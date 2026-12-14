@@ -31,8 +31,9 @@ legacy.device.api=0
 # 1 (the default when unset) refuses anonymous downloads from /files/*: a request needs a signed URL (the server signs
 # the URLs it sends to enrolled agents), a signed-in console session / API JWT, or the Headwind launcher signature.
 # /files/agent.apk and configurations' main apps stay public (QR provisioning downloads them with no credentials).
-# 0 serves every hosted file to anyone who knows its URL (the old behaviour).
-files.protected=1
+# 0 serves every hosted file to anyone who knows its URL (the old behaviour). Empty: on, unless legacy.device.api=1
+# (Headwind launchers without secure enrollment download unsigned).
+files.protected=
 
 # A hash secret used for validating the device IDs provided by requests
 # from devices

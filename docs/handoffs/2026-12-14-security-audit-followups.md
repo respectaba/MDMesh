@@ -6,7 +6,7 @@ decision (end of this note).
 ## What changed
 
 1. **`/files/*` refuses anonymous downloads by default** (Medium). New setting `files.protected`
-   (`FILES_PROTECTED` in `.env`, default 1). A download is served when it carries one of:
+   (`FILES_PROTECTED` in `.env`; unset means on unless `LEGACY_DEVICE_API=1`). A download is served when it carries one of:
    - a signed URL: the server appends `?mdmesh_sig=<expiresAt>.<HMAC-SHA256(hash.secret, path, expiresAt)>` to every
      `<base.url>/files/...` URL in a command payload as it is delivered at check-in (`HostedFileSigner`, called from
      `AgentResource.toWire`). Valid 7 days, bound to one file. The agent fetches the URL as given, so no agent change
@@ -62,8 +62,8 @@ decision (end of this note).
 
 ## Validation (local; GitHub Actions is billing-blocked)
 
-- `mvn -B install` with `server/build.properties` copied from the example: BUILD SUCCESS, 418 tests (common 153,
-  server 265), 0 failures (384 before this change).
+- `mvn -B install` with `server/build.properties` copied from the example: BUILD SUCCESS, 426 tests (common 156,
+  server 270), 0 failures (384 before this change).
 - New tests, each confirmed to fail with its fix reverted: `PasswordHashFormatTest`, `HostedFileTokensTest`,
   `LoginThrottleTest` (common); `SecurityAuditFixesTest`, `DownloadFilesAccessTest`, `AgentDeliverySignedUrlTest`
   (server); four digest tests in `supervisor/test.js`.
@@ -78,6 +78,16 @@ decision (end of this note).
 Not run: the Docker images and the full stack (no Docker daemon here), the Android agent build, and an end-to-end
 enrollment plus `app.install` on a device. Worth doing on staging before release: enroll a device by QR, push an app
 hosted under `/files`, and confirm the download in the server log.
+
+## Review follow-ups (Codex, PR #14)
+
+- `FILES_PROTECTED` defaults to empty in both Compose files, the entrypoint, the native installer and
+  `build.properties.example`, so the server's own rule decides: on, unless `legacy.device.api` is on. Before, the
+  layers wrote 1 and the legacy fallback could never apply.
+- A failed check against a legacy SHA1 hash now runs a dummy PBKDF2, so its timing matches an unknown login's.
+- `/files/*` refuses an API JWT of an account in a forced password reset, as `AuthFilter` does.
+- `LoginThrottle` ignores logins longer than 256 characters, sweeps at most once a second, and evicts the oldest
+  entries when either map reaches 20,000, so a spray of distinct logins from a private peer stays bounded.
 
 ## Rollout
 

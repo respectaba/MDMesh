@@ -144,8 +144,8 @@ available).
 
 No action is needed for most installs; check the points below.
 
-- **Hosted files are no longer public.** `/files/*` now refuses anonymous downloads (`FILES_PROTECTED=1`, the default,
-  also for upgraded installs). The server signs the APK URLs it sends to agents (a `mdmesh_sig` query parameter valid
+- **Hosted files are no longer public.** `/files/*` now refuses anonymous downloads (`FILES_PROTECTED` unset or 1,
+  also for upgraded installs, unless `LEGACY_DEVICE_API=1`). The server signs the APK URLs it sends to agents (a `mdmesh_sig` query parameter valid
   7 days), the console downloads with its session, and API clients with their JWT. `/files/agent.apk` (QR
   provisioning) and configurations' main apps stay public. No agent update is needed. An `app.install` delivered just
   before the upgrade and not yet downloaded fails with HTTP 403; send it again. Anyone who shared a `/files/...` link outside the console loses access; set

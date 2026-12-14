@@ -78,4 +78,30 @@ public class LoginThrottleTest {
         throttle.recordFailure(null, "one-more");
         assertTrue(String.valueOf(throttle.trackedKeys()), throttle.trackedKeys() < 10);
     }
+
+    @Test
+    public void oversizedLoginsAreNotTracked() {
+        StringBuilder big = new StringBuilder();
+        for (int i = 0; i < 300; i++) big.append('x');
+        for (int i = 0; i < 100; i++) {
+            throttle.recordFailure(null, big.toString() + i);
+        }
+        assertEquals(0, throttle.trackedKeys());
+    }
+
+    @Test
+    public void distinctLoginsInsideTheWindowStayBounded() {
+        // A spray from a private peer (no per-address limit): every entry is still live, so the sweep removes nothing.
+        for (int i = 0; i < LoginThrottle.MAX_TRACKED * 2; i++) {
+            throttle.recordFailure(null, "spray" + i);
+            now.incrementAndGet();
+        }
+        assertTrue(String.valueOf(throttle.trackedKeys()), throttle.trackedKeys() <= LoginThrottle.MAX_TRACKED);
+        // The newest entries survive: the most recent account still counts its failures.
+        String recent = "spray" + (LoginThrottle.MAX_TRACKED * 2 - 1);
+        for (int i = 0; i < LoginThrottle.ACCOUNT_FREE_FAILURES; i++) {
+            throttle.recordFailure(null, recent);
+        }
+        assertTrue(throttle.retryAfterSeconds(null, recent) > 0);
+    }
 }

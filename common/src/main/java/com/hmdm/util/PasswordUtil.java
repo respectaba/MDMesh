@@ -39,6 +39,9 @@ public class PasswordUtil {
     static final int PBKDF2_ITERATIONS = 310000;
     private static final int SALT_BYTES = 16;
     private static final int HASH_BYTES = 32;
+    /** PBKDF2 derivations run so far (declared before DUMMY_HASH, which runs one; tests check that every failed check pays for one). */
+    static final java.util.concurrent.atomic.AtomicLong PBKDF2_RUNS = new java.util.concurrent.atomic.AtomicLong();
+
     /** A fixed, valid hash that no input matches, verified when a login names no user (equal timing). */
     private static final String DUMMY_HASH = pbkdf2Hash("not-a-password", new byte[SALT_BYTES], PBKDF2_ITERATIONS);
 
@@ -70,7 +73,13 @@ public class PasswordUtil {
         if (dbPass.startsWith(PBKDF2_PREFIX)) {
             return pbkdf2Matches(normalizeMd5(enteredPass), dbPass);
         }
-        return legacyHashFromMd5(enteredPass).equalsIgnoreCase(dbPass);
+        if (legacyHashFromMd5(enteredPass).equalsIgnoreCase(dbPass)) {
+            return true;
+        }
+        // A failed legacy check would otherwise be far cheaper than a failed PBKDF2 one (and than the dummy check run
+        // for an unknown login), so its timing would tell a not-yet-migrated account apart: spend the same.
+        dummyVerify(enteredPass);
+        return false;
     }
 
     /** True when {@code dbPass} should be rewritten in the current format after a successful login. */
@@ -128,6 +137,7 @@ public class PasswordUtil {
     }
 
     private static byte[] pbkdf2(String input, byte[] salt, int iterations, int bytes) {
+        PBKDF2_RUNS.incrementAndGet();
         PBEKeySpec spec = new PBEKeySpec(input.toCharArray(), salt, iterations, bytes * 8);
         try {
             return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).getEncoded();
